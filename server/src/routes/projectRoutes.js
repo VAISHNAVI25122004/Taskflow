@@ -16,11 +16,6 @@ import { authenticate, authorizeRoles } from '../middleware/auth.js';
 import { requireProjectAccess } from '../middleware/projectAuth.js';
 import { validateObjectId } from '../middleware/validateObjectId.js';
 import { ROLES } from '../constants/enums.js';
-import {
-  cancelProjectInvitation,
-  createProjectInvitation,
-  listProjectInvitations,
-} from '../controllers/invitationController.js';
 import { createAiPlan } from '../controllers/aiPlannerController.js';
 import { aiPlannerRateLimiter } from '../middleware/aiPlannerRateLimiter.js';
 
@@ -36,23 +31,6 @@ router.post(
   requireProjectAccess({ allowedProjectRoles: [ROLES.PROJECT_MANAGER] }),
   aiPlannerRateLimiter,
   createAiPlan
-);
-
-router.get(
-  '/:projectId/invitations',
-  requireProjectAccess({ allowedProjectRoles: [ROLES.PROJECT_MANAGER] }),
-  listProjectInvitations
-);
-router.post(
-  '/:projectId/invitations',
-  requireProjectAccess({ allowedProjectRoles: [ROLES.PROJECT_MANAGER] }),
-  createProjectInvitation
-);
-router.delete(
-  '/:projectId/invitations/:invitationId',
-  validateObjectId('invitationId'),
-  requireProjectAccess({ allowedProjectRoles: [ROLES.PROJECT_MANAGER] }),
-  cancelProjectInvitation
 );
 
 router.get('/:projectId', requireProjectAccess(), getProjectById);
