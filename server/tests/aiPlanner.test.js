@@ -40,4 +40,36 @@ describe('AI planner mock service', () => {
     expect(validation.valid).toBe(false);
     expect(validation.errors[0].field).toBe('tasks.0.assigneeIds.0');
   });
+
+  it('limits mock assignments to project members and rejects outsider IDs', async () => {
+    const ownerId = '507f1f77bcf86cd799439011';
+    const memberId = '507f191e810c19729de860ea';
+    const outsiderId = '507f1f77bcf86cd799439012';
+    const project = {
+      owner: ownerId,
+      members: [{ user: memberId }],
+    };
+
+    const plan = await generatePlan({
+      goal: 'Launch a three-stage campaign',
+      project,
+      members: project.members,
+    });
+    const allowedIds = new Set([ownerId, memberId]);
+    const assigneeIds = plan.tasks.flatMap((task) => task.assigneeIds);
+
+    expect(assigneeIds.length).toBeGreaterThan(0);
+    expect(assigneeIds.every((id) => allowedIds.has(id))).toBe(true);
+
+    const planWithOutsider = structuredClone(plan);
+    const outsiderIndex = planWithOutsider.tasks[0].assigneeIds.length;
+    planWithOutsider.tasks[0].assigneeIds.push(outsiderId);
+    const validation = validatePlan(planWithOutsider, [ownerId, memberId]);
+
+    expect(validation.valid).toBe(false);
+    expect(validation.errors).toContainEqual(expect.objectContaining({
+      field: `tasks.0.assigneeIds.${outsiderIndex}`,
+      message: 'Assignee is not a member of this project.',
+    }));
+  });
 });
