@@ -1,11 +1,11 @@
-# TaskFlow — Creative Production & Task Management (MERN)
+# TaskFlow ??? Creative Production & Task Management (MERN)
 
 TaskFlow is a full-stack project, task, and creative production management platform built with the MERN stack (MongoDB Atlas, Express 5, React 19 + Vite, Node.js 24, Tailwind CSS 4) using JavaScript ES modules.
 
 ---
 
 ## 1. Project Overview
-TaskFlow enables creative studios, production teams, and general business teams to plan projects, organize work across four creative production stages (**Pre-production → Production → Post-production → Distribution**), collaborate on tasks via a drag-and-drop Kanban board, track discussions and audit history, and monitor real-time analytics grounded directly in MongoDB.
+TaskFlow enables creative studios, production teams, and general business teams to plan projects, organize work across four creative production stages (**Pre-production ??? Production ??? Post-production ??? Distribution**), collaborate on tasks via a drag-and-drop Kanban board, track discussions and audit history, and monitor real-time analytics grounded directly in MongoDB.
 
 ## 2. Main Features
 - **Authentication & Authorization:** `bcryptjs` hashing (cost 12), JWT in `HttpOnly` cookies (with Bearer fallback), account-status checks, privilege-escalation protection on signup, global RBAC (`ADMIN`, `PROJECT_MANAGER`, `TEAM_MEMBER`), and separate project-level roles.
@@ -26,49 +26,49 @@ TaskFlow enables creative studios, production teams, and general business teams 
 ## 4. Architecture Overview
 ```text
 Browser (React SPA, Vercel)
-   │  Axios (withCredentials: true)
-   ▼
+   ???  Axios (withCredentials: true)
+   ???
 Express 5 REST API (Render)
-   ├── Helmet + Morgan + Allowlisted CORS + JSON Parser + Cookie Parser
-   ├── Auth & Project-Level RBAC Middleware
-   ├── Domain Controllers + Centralized activityService & notificationService
-   └── Mongoose 9 ODM (connection pooling + indexes)
-          │
-          ▼
+   ????????? Helmet + Morgan + Allowlisted CORS + JSON Parser + Cookie Parser
+   ????????? Auth & Project-Level RBAC Middleware
+   ????????? Domain Controllers + Centralized activityService & notificationService
+   ????????? Mongoose 9 ODM (connection pooling + indexes)
+          ???
+          ???
    MongoDB Atlas (taskflow database)
 ```
 
 ## 5. Folder Structure
 ```text
 .
-├── client/                     # React + Vite + Tailwind frontend
-│   ├── vercel.json             # SPA fallback rewrite for Vercel
-│   ├── .env.example
-│   └── src/
-│       ├── api/                # Axios client & domain API wrappers
-│       ├── components/         # AppShell, modals, badges, charts, kanban, UI kit
-│       ├── constants/          # Role, project, task, stage enums/labels
-│       ├── context/            # AuthContext
-│       ├── hooks/              # useDebouncedValue
-│       ├── pages/              # Route views (Dashboard, Projects, Tasks, Board, Team, etc.)
-│       └── utils/              # relativeTime helpers
-├── server/                     # Node.js + Express + Mongoose backend
-│   ├── .env.example
-│   └── src/
-│       ├── config/             # env.js, db.js
-│       ├── constants/          # enums.js, productionTemplates.js
-│       ├── controllers/        # Auth, Project, Team, Task, Comment, Dashboard, Notification
-│       ├── middleware/         # auth, projectAuth, errorHandler, requestLogger, validateObjectId
-│       ├── models/             # User, Project, Task, Comment, Activity, Notification
-│       ├── routes/             # Express route modules
-│       ├── services/           # activityService.js, notificationService.js
-│       └── utils/              # ApiError, token, sanitizeUser, validators
-├── docs/
-│   ├── API.md                  # Human-readable REST API reference
-│   └── openapi.yaml            # OpenAPI 3.0.3 specification
-├── render.yaml                 # Render backend deployment Blueprint
-├── PROJECT_STATUS.md           # Phase tracking, test results & remaining items
-└── package.json                # Root convenience scripts
+????????? client/                     # React + Vite + Tailwind frontend
+???   ????????? vercel.json             # SPA fallback rewrite for Vercel
+???   ????????? .env.example
+???   ????????? src/
+???       ????????? api/                # Axios client & domain API wrappers
+???       ????????? components/         # AppShell, modals, badges, charts, kanban, UI kit
+???       ????????? constants/          # Role, project, task, stage enums/labels
+???       ????????? context/            # AuthContext
+???       ????????? hooks/              # useDebouncedValue
+???       ????????? pages/              # Route views (Dashboard, Projects, Tasks, Board, Team, etc.)
+???       ????????? utils/              # relativeTime helpers
+????????? server/                     # Node.js + Express + Mongoose backend
+???   ????????? .env.example
+???   ????????? src/
+???       ????????? config/             # env.js, db.js
+???       ????????? constants/          # enums.js, productionTemplates.js
+???       ????????? controllers/        # Auth, Project, Team, Task, Comment, Dashboard, Notification
+???       ????????? middleware/         # auth, projectAuth, errorHandler, requestLogger, validateObjectId
+???       ????????? models/             # User, Project, Task, Comment, Activity, Notification
+???       ????????? routes/             # Express route modules
+???       ????????? services/           # activityService.js, notificationService.js
+???       ????????? utils/              # ApiError, token, sanitizeUser, validators
+????????? docs/
+???   ????????? API.md                  # Human-readable REST API reference
+???   ????????? openapi.yaml            # OpenAPI 3.0.3 specification
+????????? render.yaml                 # Render backend deployment Blueprint
+????????? PROJECT_STATUS.md           # Phase tracking, test results & remaining items
+????????? package.json                # Root convenience scripts
 ```
 
 ## 6. Database Models
@@ -102,6 +102,17 @@ COOKIE_SAME_SITE=lax
 VITE_API_BASE_URL=/api
 ```
 
+## Creating an admin account
+
+Set ADMIN_SEED_EMAIL and ADMIN_SEED_PASSWORD in server/.env for a local setup, or provide them as environment variables for a one-off deployed run. Optionally set ADMIN_SEED_NAME and ADMIN_SEED_RESET_PASSWORD=true.
+
+`ash
+cd server
+npm run seed:admin
+` 
+
+Use an example placeholder such as example@example.com when documenting an account. Never store the password in the repository. The seed script is idempotent and only resets an existing password when ADMIN_SEED_RESET_PASSWORD is exactly 	rue. It needs a database connection, so run it from a machine that can reach MongoDB Atlas.
+
 ## 8. Installation Instructions
 ```bash
 npm run install:all
@@ -109,11 +120,11 @@ npm run install:all
 
 ## 9. Local Development Commands
 Run from the repository root:
-- `npm run dev:server` — Start Express backend with `node --watch` (`http://localhost:5000`)
-- `npm run dev:client` — Start Vite frontend (`http://localhost:5173`, proxies `/api` to `:5000`)
-- `npm run start:server` — Run backend in standard mode
-- `npm run build:client` — Build production frontend bundle (`client/dist`)
-- `npm run preview:client` — Preview production frontend build
+- `npm run dev:server` ??? Start Express backend with `node --watch` (`http://localhost:5000`)
+- `npm run dev:client` ??? Start Vite frontend (`http://localhost:5173`, proxies `/api` to `:5000`)
+- `npm run start:server` ??? Run backend in standard mode
+- `npm run build:client` ??? Build production frontend bundle (`client/dist`)
+- `npm run preview:client` ??? Preview production frontend build
 
 ## 10. API Documentation Reference
 - Markdown reference: [`docs/API.md`](./docs/API.md)
@@ -135,7 +146,7 @@ Run from the repository root:
    - `JWT_SECRET=<strong random secret>`
    - `JWT_EXPIRES_IN=7d`
    - `COOKIE_NAME=taskflow_token`
-   - `COOKIE_SAME_SITE=none` *(required for cross-origin Vercel → Render `HttpOnly` cookies over HTTPS)*
+   - `COOKIE_SAME_SITE=none` *(required for cross-origin Vercel ??? Render `HttpOnly` cookies over HTTPS)*
    - `CLIENT_URL=https://<your-vercel-app>.vercel.app`
 4. Verify `https://<your-render-service>.onrender.com/api/health` returns `"database": "connected"`.
 
