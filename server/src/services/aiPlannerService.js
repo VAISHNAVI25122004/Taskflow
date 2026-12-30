@@ -18,15 +18,21 @@ function getMemberIds(project, members = []) {
   if (ownerId) ids.add(ownerId);
 
   for (const member of members) {
-    const id = member?.id || member?._id?.toString() || member?.user?.id;
-    if (id) ids.add(id.toString());
+    const id = member?.id
+      ? member.id.toString()
+      : member?._id
+      ? member._id.toString()
+      : member?.user?._id
+      ? member.user._id.toString()
+      : member?.user?.toString();
+    if (id && /^[a-fA-F0-9]{24}$/.test(id)) ids.add(id);
   }
 
   for (const entry of project?.members || []) {
     const id = entry?.user?._id
       ? entry.user._id.toString()
       : entry?.user?.toString();
-    if (id) ids.add(id);
+    if (id && /^[a-fA-F0-9]{24}$/.test(id)) ids.add(id);
   }
 
   return [...ids];
