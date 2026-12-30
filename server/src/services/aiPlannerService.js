@@ -82,11 +82,12 @@ function createMockPlan(goal, assigneeIds) {
 }
 
 export async function generatePlan({ goal, project, members = [] }) {
-  if (env.aiPlannerMode === 'mock') {
+  if (env.aiPlannerMode !== 'live') {
     const assigneeIds = getMemberIds(project, members);
     return createMockPlan(goal, assigneeIds);
   }
 
+  // live branch
   return generateLivePlan({
     goal,
     project,
