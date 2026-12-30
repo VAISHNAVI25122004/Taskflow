@@ -22,6 +22,7 @@ import {
   listProjectInvitations,
 } from '../controllers/invitationController.js';
 import { createAiPlan } from '../controllers/aiPlannerController.js';
+import { aiPlannerRateLimiter } from '../middleware/aiPlannerRateLimiter.js';
 
 const router = Router();
 
@@ -33,6 +34,7 @@ router.post('/', authorizeRoles(ROLES.ADMIN, ROLES.PROJECT_MANAGER), createProje
 router.post(
   '/:projectId/ai/plan',
   requireProjectAccess({ allowedProjectRoles: [ROLES.PROJECT_MANAGER] }),
+  aiPlannerRateLimiter,
   createAiPlan
 );
 

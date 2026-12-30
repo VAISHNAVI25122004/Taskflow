@@ -2,6 +2,7 @@ import { asyncHandler } from '../middleware/asyncHandler.js';
 import { ApiError } from '../utils/ApiError.js';
 import { validatePlan } from '../constants/planSchema.js';
 import { generatePlan } from '../services/aiPlannerService.js';
+import { env } from '../config/env.js';
 
 function getAllowedAssigneeIds(project) {
   const ids = new Set();
@@ -35,13 +36,28 @@ export const createAiPlan = asyncHandler(async (req, res) => {
   }
 
   const allowedAssigneeIds = getAllowedAssigneeIds(req.project);
-  const generated = await generatePlan({
-    goal,
-    project: req.project,
-    members: req.project.members || [],
-  });
+  let generated;
+  try {
+    generated = await generatePlan({
+      goal,
+      project: req.project,
+      members: req.project.members || [],
+    });
+  } catch (error) {
+    if (error?.code === 'AI_INVALID_OUTPUT' || error?.code === 'AI_UNAVAILABLE') {
+      return res.status(502).json({
+        success: false,
+        message: 'AI planner is temporarily unavailable.',
+        code: error.code,
+      });
+    }
+    throw error;
+  }
 
-  const validation = validatePlan(generated, allowedAssigneeIds);
+  const source = env.aiPlannerMode === 'live' ? 'live' : 'mock';
+  const generatedPlan = source === 'live' ? generated.plan : generated;
+  const warnings = source === 'live' && Array.isArray(generated.warnings) ? generated.warnings : [];
+  const validation = validatePlan(generatedPlan, allowedAssigneeIds);
   if (!validation.valid) {
     throw new ApiError(422, 'Generated plan validation failed.', validation.errors);
   }
@@ -49,5 +65,7 @@ export const createAiPlan = asyncHandler(async (req, res) => {
   res.status(200).json({
     success: true,
     plan: validation.plan,
+    warnings,
+    source,
   });
 });

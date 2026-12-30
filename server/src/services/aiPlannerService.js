@@ -1,4 +1,6 @@
 import { env } from '../config/env.js';
+import { createAnthropicClient } from '../config/anthropic.js';
+import { generateLivePlan } from './aiPlannerLive.js';
 import {
   PRODUCTION_STAGES,
   TASK_PRIORITIES,
@@ -80,10 +82,17 @@ function createMockPlan(goal, assigneeIds) {
 }
 
 export async function generatePlan({ goal, project, members = [] }) {
-  if (env.aiPlannerMode !== 'live') {
+  if (env.aiPlannerMode === 'mock') {
     const assigneeIds = getMemberIds(project, members);
     return createMockPlan(goal, assigneeIds);
   }
 
-  throw new Error('Live AI planning is not enabled in this phase.');
+  return generateLivePlan({
+    goal,
+    project,
+    members,
+    client: createAnthropicClient(),
+    model: env.anthropicModel,
+    timeoutMs: env.aiPlannerTimeoutMs,
+  });
 }
