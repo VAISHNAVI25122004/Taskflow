@@ -18,6 +18,13 @@ TaskFlow enables creative studios, production teams, and general business teams 
 - **In-App Notifications:** Database-backed notifications for project invitations, task assignments, new comments, and deduplicated 24h upcoming/overdue deadline alerts, with unread badge sync and mark-read controls.
 - **SaaS UI Shell:** Collapsible dark navy sidebar (`#0f172a`), clean light workspace, header breadcrumbs, quick search, notification bell, profile dropdown, mobile/tablet slide-over drawer, toast system, loading skeletons, and empty/error states.
 
+## AI Project Planner
+- The planner is available as a project-manager action on the project details page.
+- Mock mode is the default and deterministic. It requires no API key and is what the deployed app runs.
+- Live mode (Anthropic) is implemented and covered by stub-based tests. It has not been verified against the live API, and the live key is not configured on the deployed app.
+- Security design: the API key is read only on the server; plan output is validated against a strict schema before use; the planner does not write to the database; the user reviews each task before creating it; requests are rate-limited to 10 per user per hour, in memory.
+- Required variables for live mode (names only, no values): `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL`, `AI_PLANNER_MODE`, `AI_PLANNER_TIMEOUT_MS`.
+
 ## 3. Technology Stack
 - **Frontend:** React 19, Vite 8, Tailwind CSS 4, React Router 7, Axios, `@dnd-kit/core`, Recharts, Lucide React
 - **Backend:** Node.js (ESM), Express 5, Mongoose 9, `bcryptjs`, `jsonwebtoken`, `cookie-parser`, `cors`, `helmet`, `morgan`, `dotenv`
