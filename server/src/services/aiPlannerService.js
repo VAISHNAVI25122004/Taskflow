@@ -1,0 +1,83 @@
+import { env } from '../config/env.js';
+import {
+  PRODUCTION_STAGES,
+  TASK_PRIORITIES,
+  TASK_STATUSES,
+} from '../constants/enums.js';
+
+function goalLabel(goal) {
+  const clean = String(goal || '').trim().replace(/\s+/g, ' ');
+  return clean.length > 48 ? `${clean.slice(0, 45).trim()}...` : clean;
+}
+
+function getMemberIds(project, members = []) {
+  const ids = new Set();
+  const ownerId = project?.owner?._id
+    ? project.owner._id.toString()
+    : project?.owner?.toString();
+  if (ownerId) ids.add(ownerId);
+
+  for (const member of members) {
+    const id = member?.id || member?._id?.toString() || member?.user?.id;
+    if (id) ids.add(id.toString());
+  }
+
+  for (const entry of project?.members || []) {
+    const id = entry?.user?._id
+      ? entry.user._id.toString()
+      : entry?.user?.toString();
+    if (id) ids.add(id);
+  }
+
+  return [...ids];
+}
+
+function createMockPlan(goal, assigneeIds) {
+  const label = goalLabel(goal);
+  const stages = [
+    PRODUCTION_STAGES.PRE_PRODUCTION,
+    PRODUCTION_STAGES.PRODUCTION,
+    PRODUCTION_STAGES.POST_PRODUCTION,
+    PRODUCTION_STAGES.DISTRIBUTION,
+  ];
+  const priorities = [
+    TASK_PRIORITIES.HIGH,
+    TASK_PRIORITIES.MEDIUM,
+  ];
+  const taskNames = [
+    'Define scope and success criteria',
+    'Identify stakeholders and approval owners',
+    'Create the first production checklist',
+    'Coordinate execution milestones',
+    'Review work-in-progress and risks',
+    'Complete quality assurance review',
+    'Prepare final release checklist',
+    'Schedule delivery and follow-up',
+  ];
+
+  return {
+    goal: label,
+    tasks: taskNames.map((title, index) => {
+      const stage = stages[Math.floor(index / 2)];
+      const assigneeId = assigneeIds[index % assigneeIds.length];
+      return {
+        title: `${label}: ${title}`,
+        description: `Draft task generated for the project goal: ${label}.`,
+        stage,
+        priority: priorities[index % priorities.length],
+        status: TASK_STATUSES.TODO,
+        dueDate: null,
+        assigneeIds: assigneeId ? [assigneeId] : [],
+      };
+    }),
+  };
+}
+
+export async function generatePlan({ goal, project, members = [] }) {
+  if (env.aiPlannerMode !== 'live') {
+    const assigneeIds = getMemberIds(project, members);
+    return createMockPlan(goal, assigneeIds);
+  }
+
+  throw new Error('Live AI planning is not enabled in this phase.');
+}

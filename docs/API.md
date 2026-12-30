@@ -8,6 +8,7 @@ Production OpenAPI 3.0 spec: [`docs/openapi.yaml`](./openapi.yaml)
 - **Authentication:** Most endpoints require a valid JWT delivered via:
   - `HttpOnly` cookie (`taskflow_token`, default — set automatically by `/auth/register` and `/auth/login`), **or**
   - `Authorization: Bearer <token>` header.
+- **Rate limiting:** Public registration and login allow 10 requests per IP per 15-minute window; excess requests return `429` with a retry message.
 - **Role Levels:**
   - Global roles (`User.globalRole`): `ADMIN`, `PROJECT_MANAGER`, `TEAM_MEMBER`.
   - Project-level roles (`Project.members[].role`): `PROJECT_MANAGER`, `TEAM_MEMBER` (project owner always holds manager permissions inside their project; global `ADMIN` has application-level oversight).
@@ -64,6 +65,45 @@ Production OpenAPI 3.0 spec: [`docs/openapi.yaml`](./openapi.yaml)
 - **Auth:** Required (`authenticate`)
 - **Response `200`:** `{ "success": true, "user": { ... } }`.
 - **Errors:** `401` missing/invalid/expired token, `403` deactivated account.
+
+### `PATCH /api/auth/profile`
+- **Auth:** Required; updates only the signed-in user's name and avatar URL.
+- **Body:** `{ "name": "Asha Rao", "avatar": "https://example.com/avatar.png" }` (either field may be omitted).
+- **Response `200`:** `{ "success": true, "user": { ...sanitized user fields } }`.
+- **Errors:** `400` invalid input, `403` attempts to update email, role, or status.
+
+### `POST /api/auth/change-password`
+- **Auth:** Required.
+- **Body:** `{ "currentPassword": "...", "newPassword": "...", "confirmNewPassword": "..." }`.
+- **Validation:** New password must be 10–128 characters and contain uppercase, lowercase, and a number; current password is verified before bcrypt hashing.
+- **Response `200`:** Success message and sanitized user object; password hashes are never returned.
+- **Errors:** `400` validation/confirmation failure, including an incorrect current password; `401` missing, expired, or invalid authentication session.
+
+## Administrator User Management (`/api/admin`)
+
+All endpoints require an authenticated `ADMIN`; backend role enforcement is applied to the entire route group.
+
+### `GET /api/admin/users`
+- **Query Params:** `q` (name/email), `role` (`ADMIN` | `PROJECT_MANAGER` | `TEAM_MEMBER`), `status` (`active` | `inactive`), `page` (1+), `limit` (1–100).
+- **Response `200`:** `{ "success": true, "users": [...sanitized users], "pagination": { "page", "limit", "total", "totalPages" }, "stats": { "total", "active", "inactive", "admins", "projectManagers", "teamMembers" } }`.
+
+### `GET /api/admin/users/:userId`
+- **Response `200`:** Sanitized user details plus project memberships and assigned tasks.
+- **Errors:** `400` invalid ID, `404` user not found.
+
+### `PATCH /api/admin/users/:userId/role`
+- **Body:** `{ "role": "ADMIN" | "PROJECT_MANAGER" | "TEAM_MEMBER" }`.
+- **Response `200`:** Updated sanitized user.
+- **Restrictions:** Admins cannot change their own global role. The last active admin cannot be demoted. Mutations are serialized transactionally.
+- **Errors:** `400` invalid role, `403` self-role change, `404` user not found, `409` last active administrator.
+
+### `PATCH /api/admin/users/:userId/status`
+- **Body:** `{ "isActive": true | false }`.
+- **Response `200`:** Updated sanitized user.
+- **Restrictions:** The last active admin cannot be deactivated; an administrator cannot deactivate their own account.
+- **Errors:** `400` invalid status, `403` self-deactivation, `404` user not found, `409` last active administrator.
+
+Initial administrator setup is environment-based: set `ADMIN_BOOTSTRAP_EMAIL` and `ADMIN_BOOTSTRAP_PASSWORD`, then run `npm --prefix server run bootstrap:admin`. The bootstrap script refuses to create/promote an account when an active admin already exists.
 
 ---
 
@@ -131,6 +171,7 @@ All routes require authentication.
 
 ### `POST /api/projects/:projectId/members`
 - **Auth:** Project-level `PROJECT_MANAGER`, owner, or `ADMIN`.
+- **Compatibility:** This legacy endpoint still adds membership immediately for existing clients. New UI flows use invitations below.
 - **Body:** `{ "userId": "..." }` or `{ "email": "user@example.com" }`, optional `"role": "TEAM_MEMBER" | "PROJECT_MANAGER"`.
 - **Side Effects:** Records `MEMBER_ADDED` activity and creates `PROJECT_INVITE` notification.
 - **Errors:** `400` invalid/deactivated user, `404` not found, `409` already member.
@@ -142,6 +183,37 @@ All routes require authentication.
 ### `DELETE /api/projects/:projectId/members/:userId`
 - **Auth:** Project-level `PROJECT_MANAGER`, owner, or `ADMIN`.
 - **Behavior:** Removes member and automatically pulls them from `Task.assignedUsers` in that project (`400` if targeting owner).
+
+### `POST /api/projects/:projectId/ai/plan`
+- **Auth:** Project-level `PROJECT_MANAGER`, owner, or `ADMIN`.
+- **Body:** `{ "goal": "Launch a three-stage campaign" }` (3–300 characters).
+- **Mock behavior:** `AI_PLANNER_MODE=mock` returns a deterministic draft with eight tasks across the production stages. The endpoint validates the service output but does not create tasks.
+- **Response `200`:** `{ "success": true, "plan": { "goal": "...", "tasks": [{ "title", "description", "stage", "priority", "dueDate", "assigneeIds" }] } }`.
+- **Errors:** `400` invalid goal, `422` generated plan failed validation, `403` insufficient project permission.
+
+### `GET /api/projects/:projectId/invitations`
+- **Auth:** Project-level `PROJECT_MANAGER`, owner, or `ADMIN`.
+- **Response `200`:** Invitations with status, invited user, assigned role, created/updated dates, and expiry date. Status is `PENDING`, `ACCEPTED`, `REJECTED`, `CANCELLED`, or `EXPIRED`; expired pending invitations are marked `EXPIRED` when read.
+
+### `POST /api/projects/:projectId/invitations`
+- **Auth:** Project-level `PROJECT_MANAGER`, owner, or `ADMIN`.
+- **Body:** `{ "userId": "...", "role": "TEAM_MEMBER" }` or `{ "email": "registered@example.com", "role": "PROJECT_MANAGER" }`.
+- **Behavior:** Creates a `PENDING` invitation that expires after 7 days and sends a `PROJECT_INVITE` notification. Project membership is not changed until acceptance.
+- **Errors:** `400` invalid role/inactive user, `404` user not found, `409` existing member or pending invitation.
+
+### `DELETE /api/projects/:projectId/invitations/:invitationId`
+- **Auth:** Project-level `PROJECT_MANAGER`, owner, or `ADMIN`.
+- **Behavior:** Changes a pending invitation to `CANCELLED`; other statuses cannot be cancelled.
+
+### `GET /api/invitations`
+- **Auth:** Required; returns only invitations addressed to the signed-in user.
+
+### `PATCH /api/invitations/:invitationId/accept`
+- **Auth:** Required; only the invited user may accept.
+- **Behavior:** Transactionally changes status to `ACCEPTED` and inserts one embedded `Project.members` entry using the invited role. Existing memberships are not duplicated.
+
+### `PATCH /api/invitations/:invitationId/reject`
+- **Auth:** Required; only the invited user may reject a pending invitation.
 
 ---
 
@@ -197,6 +269,30 @@ All routes require authentication.
 ### `DELETE /api/tasks/:id`
 - **Auth:** Project-level `PROJECT_MANAGER`, owner, or `ADMIN`.
 - **Behavior:** Deletes task + cascades comments & related notifications; records `TASK_DELETED`.
+
+### Task Attachments
+
+All attachment routes require access to the parent task’s project. Binary files are stored in authenticated Cloudinary storage; MongoDB stores metadata only.
+
+- **`GET /api/tasks/:id/attachments`** — Returns attachment metadata and the caller’s upload permission.
+- **`POST /api/tasks/:id/attachments`** — Multipart form field `file`; JPEG, PNG, WebP, GIF, or PDF only; maximum 10 MB per file and 20 attachments per task. Upload permission is limited to project managers/owners/admins, task assignees, or the task creator. File signatures are checked server-side.
+- **`GET /api/tasks/:id/attachments/:attachmentId/download`** — Returns a signed authenticated Cloudinary URL valid for five minutes. `?inline=true` is used for image previews.
+- **`DELETE /api/tasks/:id/attachments/:attachmentId`** — Managers/owners/admins or the uploading user may remove the file; Cloudinary deletion completes before metadata is removed.
+
+Configure `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, and `CLOUDINARY_API_SECRET` in the server secret manager to enable storage. No credentials are committed. Uploads return `503` until these values are configured.
+
+## Unified Search (`GET /api/search`)
+
+- **Auth:** Required.
+- **Query:** `q` (1–100 characters).
+- **Response:** Categorized `projects`, `tasks`, and `members` arrays (up to six per category). Task matching includes title and description; project matching uses title; people matching uses name and email.
+- **Authorization:** Project/task search runs only over projects visible to the requester; team member visibility follows the existing team directory scope. Inactive users are excluded.
+
+## Real-Time Events (Socket.IO)
+
+The Socket.IO transport shares the Express HTTP server and authenticates each connection from the existing HttpOnly JWT cookie or a Bearer token. Project room subscriptions use `project:join` / `project:leave` with `{ projectId }`; the server validates current project membership before joining. Untrusted Origin headers and invalid/expired sessions are rejected.
+
+Events are emitted only after the REST mutation succeeds: `project:taskStatusUpdated`, `project:commentCreated`, `project:commentUpdated`, `project:commentDeleted`, `project:activityChanged`, and user-room `notification:new`. REST remains the source of truth; clients reconnect and rejoin authorized rooms.
 
 ---
 

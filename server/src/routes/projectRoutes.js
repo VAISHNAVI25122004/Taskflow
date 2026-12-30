@@ -16,6 +16,12 @@ import { authenticate, authorizeRoles } from '../middleware/auth.js';
 import { requireProjectAccess } from '../middleware/projectAuth.js';
 import { validateObjectId } from '../middleware/validateObjectId.js';
 import { ROLES } from '../constants/enums.js';
+import {
+  cancelProjectInvitation,
+  createProjectInvitation,
+  listProjectInvitations,
+} from '../controllers/invitationController.js';
+import { createAiPlan } from '../controllers/aiPlannerController.js';
 
 const router = Router();
 
@@ -24,6 +30,28 @@ router.use(authenticate);
 router.get('/', listProjects);
 router.get('/templates', listProjectTemplates);
 router.post('/', authorizeRoles(ROLES.ADMIN, ROLES.PROJECT_MANAGER), createProject);
+router.post(
+  '/:projectId/ai/plan',
+  requireProjectAccess({ allowedProjectRoles: [ROLES.PROJECT_MANAGER] }),
+  createAiPlan
+);
+
+router.get(
+  '/:projectId/invitations',
+  requireProjectAccess({ allowedProjectRoles: [ROLES.PROJECT_MANAGER] }),
+  listProjectInvitations
+);
+router.post(
+  '/:projectId/invitations',
+  requireProjectAccess({ allowedProjectRoles: [ROLES.PROJECT_MANAGER] }),
+  createProjectInvitation
+);
+router.delete(
+  '/:projectId/invitations/:invitationId',
+  validateObjectId('invitationId'),
+  requireProjectAccess({ allowedProjectRoles: [ROLES.PROJECT_MANAGER] }),
+  cancelProjectInvitation
+);
 
 router.get('/:projectId', requireProjectAccess(), getProjectById);
 router.get('/:projectId/activity', requireProjectAccess(), listProjectActivity);

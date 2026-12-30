@@ -8,9 +8,32 @@ const rawSameSite = (process.env.COOKIE_SAME_SITE || 'lax').trim().toLowerCase()
 const nodeEnv = process.env.NODE_ENV || 'development';
 const isProduction = nodeEnv === 'production';
 const jwtSecret = process.env.JWT_SECRET?.trim() || '';
+const mongoUri = process.env.MONGODB_URI?.trim() || '';
+const clientOrigins = rawClientOrigins
+  .split(',')
+  .map((origin) => origin.trim())
+  .filter(Boolean);
 
-if (isProduction && !jwtSecret) {
-  throw new Error('JWT_SECRET environment variable must be set in production.');
+if (isProduction) {
+  if (!jwtSecret || jwtSecret.length < 32) {
+    throw new Error('JWT_SECRET must be at least 32 characters in production.');
+  }
+  if (!/^mongodb(\+srv)?:\/\//.test(mongoUri)) {
+    throw new Error('A valid MONGODB_URI must be set in production.');
+  }
+  if (!process.env.CLIENT_URL?.trim()) {
+    throw new Error('CLIENT_URL must be explicitly set in production.');
+  }
+  if (!clientOrigins.length) {
+    throw new Error('CLIENT_URL must include at least one valid origin in production.');
+  }
+  for (const origin of clientOrigins) {
+    try {
+      if (new URL(origin).protocol !== 'https:') throw new Error();
+    } catch {
+      throw new Error('CLIENT_URL must contain valid HTTPS origins in production.');
+    }
+  }
 }
 
 export const env = Object.freeze({
@@ -18,13 +41,18 @@ export const env = Object.freeze({
   isProduction,
   isTest: nodeEnv === 'test',
   port: Number.isInteger(parsedPort) && parsedPort > 0 ? parsedPort : 5000,
-  mongoUri: process.env.MONGODB_URI?.trim() || '',
-  clientOrigins: rawClientOrigins
-    .split(',')
-    .map((origin) => origin.trim())
-    .filter(Boolean),
+  mongoUri,
+  clientOrigins,
   jwtSecret,
   jwtExpiresIn: process.env.JWT_EXPIRES_IN?.trim() || '7d',
   cookieName: process.env.COOKIE_NAME?.trim() || 'taskflow_token',
   cookieSameSite: ALLOWED_SAME_SITE.has(rawSameSite) ? rawSameSite : 'lax',
+  adminBootstrapName: process.env.ADMIN_BOOTSTRAP_NAME?.trim() || '',
+  adminBootstrapEmail: process.env.ADMIN_BOOTSTRAP_EMAIL?.trim().toLowerCase() || '',
+  adminBootstrapPassword: process.env.ADMIN_BOOTSTRAP_PASSWORD || '',
+  cloudinaryCloudName: process.env.CLOUDINARY_CLOUD_NAME?.trim() || '',
+  cloudinaryApiKey: process.env.CLOUDINARY_API_KEY?.trim() || '',
+  cloudinaryApiSecret: process.env.CLOUDINARY_API_SECRET?.trim() || '',
+  cloudinaryFolder: process.env.CLOUDINARY_FOLDER?.trim() || 'taskflow/attachments',
+  aiPlannerMode: process.env.AI_PLANNER_MODE?.trim().toLowerCase() === 'live' ? 'live' : 'mock',
 });

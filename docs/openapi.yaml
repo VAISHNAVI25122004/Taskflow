@@ -130,6 +130,97 @@ paths:
       responses:
         '200': { description: Current user }
         '401': { description: Unauthorized }
+  /auth/profile:
+    patch:
+      summary: Update the current user's name and avatar URL
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string, minLength: 2, maxLength: 100 }
+                avatar: { type: string, maxLength: 2048 }
+      responses:
+        '200': { description: Updated sanitized user }
+        '400': { description: Invalid profile fields }
+        '403': { description: Protected account fields cannot be changed }
+  /auth/change-password:
+    post:
+      summary: Verify current password and set a new password
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [currentPassword, newPassword, confirmNewPassword]
+              properties:
+                currentPassword: { type: string, format: password }
+                newPassword: { type: string, minLength: 10, maxLength: 128, format: password }
+                confirmNewPassword: { type: string, format: password }
+      responses:
+        '200': { description: Password updated; sanitized user returned }
+        '400': { description: Password policy, confirmation, or current-password validation failed }
+        '401': { description: Missing, expired, or invalid authentication session }
+  /admin/users:
+    get:
+      summary: Search, filter, paginate, and summarize registered users (ADMIN only)
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { name: role, in: query, schema: { type: string, enum: [ADMIN, PROJECT_MANAGER, TEAM_MEMBER] } }
+        - { name: status, in: query, schema: { type: string, enum: [active, inactive] } }
+        - { name: page, in: query, schema: { type: integer, minimum: 1 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100 } }
+      responses:
+        '200': { description: Sanitized users, pagination, and role/status counts }
+        '403': { description: Administrator role required }
+  /admin/users/{userId}:
+    parameters:
+      - { name: userId, in: path, required: true, schema: { type: string } }
+    get:
+      summary: Get user details, projects, and assigned tasks (ADMIN only)
+      responses:
+        '200': { description: User details }
+        '403': { description: Administrator role required }
+        '404': { description: User not found }
+  /admin/users/{userId}/role:
+    patch:
+      summary: Change a user's global role (ADMIN only)
+      parameters:
+        - { name: userId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [role]
+              properties:
+                role: { type: string, enum: [ADMIN, PROJECT_MANAGER, TEAM_MEMBER] }
+      responses:
+        '200': { description: Updated user }
+        '403': { description: Self-role changes are forbidden }
+        '409': { description: Cannot demote the last active administrator }
+  /admin/users/{userId}/status:
+    patch:
+      summary: Activate or deactivate a user (ADMIN only)
+      parameters:
+        - { name: userId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [isActive]
+              properties:
+                isActive: { type: boolean }
+      responses:
+        '200': { description: Updated user }
+        '403': { description: Cannot deactivate your own account }
+        '409': { description: Cannot deactivate the last active administrator }
   /projects:
     get:
       summary: List authorized projects with search/filters
@@ -206,6 +297,107 @@ paths:
       summary: Remove member and unassign from project tasks
       responses:
         '200': { description: Removed }
+  /projects/{projectId}/invitations:
+    parameters:
+      - { name: projectId, in: path, required: true, schema: { type: string } }
+    get:
+      summary: List project invitations (manager/owner/admin)
+      responses:
+        '200': { description: Invitations and lifecycle statuses }
+        '403': { description: Project manager permission required }
+    post:
+      summary: Invite a registered user to a project
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                userId: { type: string }
+                email: { type: string, format: email }
+                role: { type: string, enum: [PROJECT_MANAGER, TEAM_MEMBER] }
+      responses:
+        '201': { description: Pending invitation created; membership waits for acceptance }
+        '400': { description: Invalid/inactive user or role }
+        '409': { description: Duplicate pending invitation or existing member }
+  /projects/{projectId}/invitations/{invitationId}:
+    parameters:
+      - { name: projectId, in: path, required: true, schema: { type: string } }
+      - { name: invitationId, in: path, required: true, schema: { type: string } }
+    delete:
+      summary: Cancel a pending project invitation
+      responses:
+        '200': { description: Invitation cancelled }
+        '404': { description: Pending invitation not found }
+  /invitations:
+    get:
+      summary: List invitations addressed to the current user
+      responses:
+        '200': { description: Received invitation list }
+  /invitations/{invitationId}/accept:
+    patch:
+      summary: Accept an invitation and join the project
+      parameters:
+        - { name: invitationId, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Accepted; existing project membership structure updated }
+        '403': { description: Invitation belongs to another user }
+        '409': { description: Invitation is not pending or expired }
+  /invitations/{invitationId}/reject:
+    patch:
+      summary: Reject a pending invitation
+      parameters:
+        - { name: invitationId, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Invitation rejected }
+        '409': { description: Invitation is not pending or expired }
+  /search:
+    get:
+      summary: Search authorized projects, tasks, and team members
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string, minLength: 1, maxLength: 100 } }
+      responses:
+        '200': { description: Categorized visible results }
+        '401': { description: Authentication required }
+  /projects/{projectId}/ai/plan:
+    post:
+      summary: Generate a mock editable project plan without creating tasks
+      parameters:
+        - { name: projectId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [goal]
+              properties:
+                goal: { type: string, minLength: 3, maxLength: 300 }
+      responses:
+        '200': { description: Validated AI draft plan; no tasks are created }
+        '400': { description: Invalid goal }
+        '422': { description: Generated plan validation failed }
+        '403': { description: Project manager permission required }
+  /projects/{projectId}/ai/plan:
+    post:
+      summary: Generate a mock editable project plan without creating tasks
+      parameters:
+        - { name: projectId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [goal]
+              properties:
+                goal: { type: string, minLength: 3, maxLength: 300 }
+      responses:
+        '200': { description: Validated AI draft plan; no tasks are created }
+        '400': { description: Invalid goal }
+        '422': { description: Generated plan validation failed }
+        '403': { description: Project manager permission required }
   /team:
     get:
       summary: List visible team members with workload stats
@@ -260,6 +452,47 @@ paths:
       summary: Delete task (manager/owner/admin only)
       responses:
         '200': { description: Deleted }
+  /tasks/{id}/attachments:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      summary: List task attachment metadata
+      responses:
+        '200': { description: Attachments and caller permissions }
+    post:
+      summary: Upload a task image or PDF to authenticated Cloudinary storage
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+      responses:
+        '201': { description: Attachment metadata created }
+        '400': { description: Invalid file type/signature or file exceeds 10 MB }
+        '403': { description: Upload permission denied }
+        '503': { description: Cloudinary is not configured }
+  /tasks/{id}/attachments/{attachmentId}/download:
+    get:
+      summary: Create a short-lived signed attachment URL
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: attachmentId, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Authenticated Cloudinary URL, expires after five minutes }
+        '403': { description: Task access denied }
+  /tasks/{id}/attachments/{attachmentId}:
+    delete:
+      summary: Remove a task attachment (uploader or project manager/owner/admin)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: attachmentId, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Attachment removed from Cloudinary and task metadata }
+        '403': { description: Attachment removal permission denied }
   /tasks/{id}/status:
     patch:
       summary: Update task status (Kanban persistence + activity tracking)

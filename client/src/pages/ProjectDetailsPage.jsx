@@ -7,12 +7,13 @@ import {
   Crown,
   Edit3,
   Loader2,
+  Search,
+  Send,
   Trash2,
   UserMinus,
   UserPlus,
 } from 'lucide-react';
 import {
-  addProjectMember,
   deleteProject,
   fetchProjectById,
   removeProjectMember,
@@ -20,6 +21,7 @@ import {
   updateProjectStatus,
 } from '../api/projects.js';
 import { fetchTeamMembers } from '../api/team.js';
+import { cancelInvitation, createProjectInvitation, fetchProjectInvitations } from '../api/invitations.js';
 import { getApiErrorMessage } from '../api/axios.js';
 import {
   CATEGORY_GRADIENTS,
@@ -33,6 +35,10 @@ import {
 import { ROLE_BADGE_CLASSES, ROLE_LABELS, ROLES } from '../constants/roles.js';
 import { ProjectActivityTimeline } from '../components/ProjectActivityTimeline.jsx';
 import { Spinner } from '../components/Spinner.jsx';
+import { useToast } from '../components/ui/ToastProvider.jsx';
+import { useSocket } from '../context/SocketContext.jsx';
+import { ConfirmModal } from '../components/ui/ConfirmModal.jsx';
+import { AiPlannerPanel } from '../components/ai/AiPlannerPanel.jsx';
 
 function getInitials(name = '') {
   return name
@@ -46,10 +52,14 @@ function getInitials(name = '') {
 export function ProjectDetailsPage() {
   const { projectId } = useParams();
   const navigate = useNavigate();
+  const toast = useToast();
+  const { socket, joinProject, leaveProject } = useSocket();
 
   const [project, setProject] = useState(null);
   const [activityRefreshKey, setActivityRefreshKey] = useState(0);
   const [directory, setDirectory] = useState([]);
+  const [invitations, setInvitations] = useState([]);
+  const [inviteSearch, setInviteSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [actionError, setActionError] = useState('');
@@ -61,6 +71,8 @@ export function ProjectDetailsPage() {
   const [selectedRole, setSelectedRole] = useState(ROLES.TEAM_MEMBER);
   const [addingMember, setAddingMember] = useState(false);
   const [busyMemberId, setBusyMemberId] = useState('');
+  const [busyInvitationId, setBusyInvitationId] = useState('');
+  const [pendingDestructiveAction, setPendingDestructiveAction] = useState(null);
 
   const loadProject = useCallback(async () => {
     setError('');
@@ -71,12 +83,12 @@ export function ProjectDetailsPage() {
       setImgError(false);
 
       if (data.project?.permissions?.canManageMembers) {
-        try {
-          const teamData = await fetchTeamMembers();
-          setDirectory(teamData.members || []);
-        } catch {
-          setDirectory([]);
-        }
+        const [teamResult, invitationResult] = await Promise.allSettled([
+          fetchTeamMembers(),
+          fetchProjectInvitations(projectId),
+        ]);
+        setDirectory(teamResult.status === 'fulfilled' ? teamResult.value.members || [] : []);
+        setInvitations(invitationResult.status === 'fulfilled' ? invitationResult.value : []);
       }
     } catch (err) {
       setError(getApiErrorMessage(err, 'Unable to load project details.'));
@@ -89,12 +101,39 @@ export function ProjectDetailsPage() {
     loadProject();
   }, [loadProject]);
 
+  useEffect(() => {
+    if (!socket || !project?.id) return undefined;
+    joinProject(project.id);
+    const onActivityChange = (event) => {
+      if (event.projectId === project.id) setActivityRefreshKey((key) => key + 1);
+    };
+    const onMembershipChange = (event) => {
+      if (event.projectId === project.id) loadProject();
+    };
+    socket.on('project:activityChanged', onActivityChange);
+    socket.on('project:membershipUpdated', onMembershipChange);
+    return () => {
+      socket.off('project:activityChanged', onActivityChange);
+      socket.off('project:membershipUpdated', onMembershipChange);
+      leaveProject(project.id);
+    };
+  }, [socket, project?.id, joinProject, leaveProject, loadProject]);
+
   const availableUsers = useMemo(() => {
     if (!project) return [];
     const existingIds = new Set(project.members.map((m) => m.user.id));
     if (project.owner?.id) existingIds.add(project.owner.id);
-    return directory.filter((member) => !existingIds.has(member.id));
-  }, [directory, project]);
+    for (const invitation of invitations) {
+      if (invitation.status === 'PENDING' && invitation.invitedUser?.id) {
+        existingIds.add(invitation.invitedUser.id);
+      }
+    }
+    const query = inviteSearch.trim().toLowerCase();
+    return directory.filter((member) => {
+      const matchesSearch = !query || `${member.name} ${member.email}`.toLowerCase().includes(query);
+      return matchesSearch && !existingIds.has(member.id);
+    });
+  }, [directory, project, inviteSearch, invitations]);
 
   const handleStatusChange = async (event) => {
     const nextStatus = event.target.value;
@@ -112,19 +151,19 @@ export function ProjectDetailsPage() {
   };
 
   const handleDelete = async () => {
-    if (!window.confirm('Delete this project and all associated tasks and activity? This cannot be undone.')) {
-      return;
-    }
     setDeleting(true);
     setActionError('');
     try {
       await deleteProject(projectId);
+      setPendingDestructiveAction(null);
       navigate('/projects', { replace: true });
     } catch (err) {
       setActionError(getApiErrorMessage(err, 'Unable to delete project.'));
       setDeleting(false);
     }
   };
+
+  const requestProjectDelete = () => setPendingDestructiveAction({ type: 'project' });
 
   const handleAddMember = async (event) => {
     event.preventDefault();
@@ -133,18 +172,33 @@ export function ProjectDetailsPage() {
     setAddingMember(true);
     setActionError('');
     try {
-      const updated = await addProjectMember(projectId, {
+      const invitation = await createProjectInvitation(projectId, {
         userId: selectedUserId,
         role: selectedRole,
       });
-      setProject(updated);
+      setInvitations((current) => [invitation, ...current]);
       setSelectedUserId('');
+      setInviteSearch('');
       setSelectedRole(ROLES.TEAM_MEMBER);
-      loadProject();
+      toast.success('Project invitation sent.');
     } catch (err) {
-      setActionError(getApiErrorMessage(err, 'Unable to add member.'));
+      setActionError(getApiErrorMessage(err, 'Unable to send project invitation.'));
     } finally {
       setAddingMember(false);
+    }
+  };
+
+  const handleCancelInvitation = async (invitation) => {
+    setBusyInvitationId(invitation.id);
+    setActionError('');
+    try {
+      const updated = await cancelInvitation(projectId, invitation.id);
+      setInvitations((current) => current.map((item) => item.id === updated.id ? updated : item));
+      toast.success('Pending invitation cancelled.');
+    } catch (err) {
+      setActionError(getApiErrorMessage(err, 'Unable to cancel invitation.'));
+    } finally {
+      setBusyInvitationId('');
     }
   };
 
@@ -162,14 +216,24 @@ export function ProjectDetailsPage() {
     }
   };
 
-  const handleRemoveMember = async (userId, name) => {
-    if (!window.confirm(`Remove ${name} from this project?`)) return;
+  const handleRemoveMember = (userId, name) => {
+    setPendingDestructiveAction({ type: 'member', userId, name });
+  };
 
+  const confirmDestructiveAction = async () => {
+    if (!pendingDestructiveAction) return;
+    if (pendingDestructiveAction.type === 'project') {
+      await handleDelete();
+      return;
+    }
+
+    const { userId } = pendingDestructiveAction;
     setBusyMemberId(userId);
     setActionError('');
     try {
       const updated = await removeProjectMember(projectId, userId);
       setProject(updated);
+      setPendingDestructiveAction(null);
       loadProject();
     } catch (err) {
       setActionError(getApiErrorMessage(err, 'Unable to remove member.'));
@@ -289,7 +353,7 @@ export function ProjectDetailsPage() {
               {permissions?.canDelete && (
                 <button
                   type="button"
-                  onClick={handleDelete}
+                  onClick={requestProjectDelete}
                   disabled={deleting}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-rose-700 disabled:opacity-60"
                 >
@@ -496,21 +560,30 @@ export function ProjectDetailsPage() {
               className="mt-4 flex flex-col gap-3 rounded-xl bg-slate-50 p-4 sm:flex-row sm:items-end"
             >
               <div className="flex-1">
-                <label
-                  htmlFor="add-member-user"
-                  className="mb-1 block text-xs font-medium text-slate-600"
-                >
-                  Add team member
+                <label htmlFor="invite-user-search" className="mb-1 block text-xs font-medium text-slate-600">
+                  Search registered users
                 </label>
+                <div className="relative mb-2">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <input
+                    id="invite-user-search"
+                    type="search"
+                    value={inviteSearch}
+                    onChange={(event) => setInviteSearch(event.target.value)}
+                    placeholder="Name or email"
+                    disabled={addingMember}
+                    className="block w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200"
+                  />
+                </div>
                 <select
-                  id="add-member-user"
+                  id="invite-user-selection"
                   value={selectedUserId}
                   onChange={(e) => setSelectedUserId(e.target.value)}
                   disabled={addingMember}
                   className="block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200"
                 >
                   <option value="">
-                    {availableUsers.length ? 'Select a user...' : 'No other active users available'}
+                    {availableUsers.length ? 'Select a user...' : 'No matching active users'}
                   </option>
                   {availableUsers.map((user) => (
                     <option key={user.id} value={user.id}>
@@ -552,9 +625,49 @@ export function ProjectDetailsPage() {
                 ) : (
                   <UserPlus className="h-4 w-4" />
                 )}
-                Add
+                Send invitation
               </button>
             </form>
+          )}
+
+          {permissions?.canManageMembers && (
+            <section className="mt-5 border-t border-slate-100 pt-4">
+              <h3 className="text-sm font-semibold text-slate-900">Invitation history ({invitations.length})</h3>
+              {invitations.length === 0 ? (
+                <p className="mt-2 text-sm text-slate-500">No project invitations yet.</p>
+              ) : (
+                <ul className="mt-2 divide-y divide-slate-100 rounded-lg border border-slate-200">
+                  {invitations.map((invitation) => (
+                    <li key={invitation.id} className="flex flex-wrap items-center justify-between gap-3 px-3 py-2.5">
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-medium text-slate-800">
+                          {invitation.invitedUser?.name || invitation.invitedUser?.email || 'User'}
+                          <span className="ml-2 text-xs font-normal text-slate-500">{ROLE_LABELS[invitation.role] || invitation.role}</span>
+                        </p>
+                        <p className="text-xs text-slate-500">
+                          {invitation.status === 'PENDING' ? `Expires ${formatShortDate(invitation.expiresAt)}` : `Updated ${formatShortDate(invitation.updatedAt)}`}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <span className={`rounded-full px-2.5 py-1 text-[10px] font-semibold ring-1 ring-inset ${invitation.status === 'PENDING' ? 'bg-amber-50 text-amber-700 ring-amber-200' : invitation.status === 'ACCEPTED' ? 'bg-emerald-50 text-emerald-700 ring-emerald-200' : 'bg-slate-100 text-slate-600 ring-slate-200'}`}>
+                          {invitation.status}
+                        </span>
+                        {invitation.status === 'PENDING' && (
+                          <button
+                            type="button"
+                            onClick={() => handleCancelInvitation(invitation)}
+                            disabled={busyInvitationId === invitation.id}
+                            className="rounded-md px-2 py-1 text-xs font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-50"
+                          >
+                            {busyInvitationId === invitation.id ? 'Cancelling...' : 'Cancel'}
+                          </button>
+                        )}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
           )}
 
           <ul className="mt-4 divide-y divide-slate-100">
@@ -637,11 +750,29 @@ export function ProjectDetailsPage() {
           </ul>
         </section>
 
+        {(permissions?.canManageMembers || permissions?.canEdit) && (
+          <div className="lg:col-span-3">
+            <AiPlannerPanel projectId={project.id} />
+          </div>
+        )}
+
         <ProjectActivityTimeline
           projectId={project.id}
           refreshKey={activityRefreshKey}
         />
       </div>
+
+      <ConfirmModal
+        isOpen={Boolean(pendingDestructiveAction)}
+        title={pendingDestructiveAction?.type === 'project' ? 'Delete project?' : 'Remove project member?'}
+        message={pendingDestructiveAction?.type === 'project'
+          ? 'Delete this project and all associated tasks and activity? This cannot be undone.'
+          : `Remove ${pendingDestructiveAction?.name || 'this member'} from the project? Their task assignments will also be cleared.`}
+        confirmLabel={pendingDestructiveAction?.type === 'project' ? 'Delete project' : 'Remove member'}
+        loading={deleting || Boolean(busyMemberId)}
+        onCancel={() => setPendingDestructiveAction(null)}
+        onConfirm={confirmDestructiveAction}
+      />
     </main>
   );
 }
