@@ -1,0 +1,336 @@
+openapi: 3.0.3
+info:
+  title: TaskFlow API
+  version: 1.0.0
+  description: MERN stack Task & Creative Production Management API with cookie/JWT authentication and project-level RBAC.
+servers:
+  - url: http://localhost:5000/api
+    description: Local development server
+security:
+  - cookieAuth: []
+  - bearerAuth: []
+components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: taskflow_token
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    ErrorResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: false
+        message:
+          type: string
+        details:
+          type: array
+          items:
+            type: object
+    User:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        email: { type: string, format: email }
+        globalRole: { type: string, enum: [ADMIN, PROJECT_MANAGER, TEAM_MEMBER] }
+        avatar: { type: string }
+        isActive: { type: boolean }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    ProjectInput:
+      type: object
+      required: [title]
+      properties:
+        title: { type: string }
+        description: { type: string }
+        category:
+          type: string
+          enum: [FILM_PRODUCTION, VIDEO_EDITING, MARKETING_CAMPAIGN, CONTENT_CREATION, OTT_CONTENT_LAUNCH, GENERAL_BUSINESS]
+        status:
+          type: string
+          enum: [PLANNING, ACTIVE, ON_HOLD, COMPLETED, ARCHIVED]
+        startDate: { type: string, format: date }
+        deadline: { type: string, format: date, nullable: true }
+        coverImage: { type: string }
+        templateKey: { type: string }
+        stageTasks:
+          type: array
+          items:
+            type: object
+            properties:
+              title: { type: string }
+              description: { type: string }
+              stage: { type: string, enum: [PRE_PRODUCTION, PRODUCTION, POST_PRODUCTION, DISTRIBUTION] }
+              priority: { type: string, enum: [LOW, MEDIUM, HIGH, URGENT] }
+              tags: { type: array, items: { type: string } }
+    TaskInput:
+      type: object
+      required: [title, project]
+      properties:
+        title: { type: string }
+        description: { type: string }
+        project: { type: string }
+        assignedUsers: { type: array, items: { type: string } }
+        priority: { type: string, enum: [LOW, MEDIUM, HIGH, URGENT] }
+        status: { type: string, enum: [TODO, IN_PROGRESS, IN_REVIEW, DONE] }
+        stage: { type: string, nullable: true, enum: [PRE_PRODUCTION, PRODUCTION, POST_PRODUCTION, DISTRIBUTION, null] }
+        startDate: { type: string, format: date, nullable: true }
+        dueDate: { type: string, format: date, nullable: true }
+        tags: { type: array, items: { type: string } }
+paths:
+  /health:
+    get:
+      summary: Service & database health check
+      security: []
+      responses:
+        '200': { description: Server healthy }
+  /auth/register:
+    post:
+      summary: Register a new TEAM_MEMBER account
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, email, password]
+              properties:
+                name: { type: string }
+                email: { type: string, format: email }
+                password: { type: string, minLength: 8 }
+      responses:
+        '201': { description: Registered and auth cookie set }
+        '400': { description: Validation error }
+        '403': { description: Elevated role assignment rejected }
+        '409': { description: Duplicate email }
+  /auth/login:
+    post:
+      summary: Authenticate user and issue auth cookie
+      security: []
+      responses:
+        '200': { description: Authenticated }
+        '401': { description: Invalid credentials }
+        '403': { description: Account deactivated }
+  /auth/logout:
+    post:
+      summary: Clear authentication cookie
+      security: []
+      responses:
+        '200': { description: Logged out }
+  /auth/me:
+    get:
+      summary: Get current authenticated user
+      responses:
+        '200': { description: Current user }
+        '401': { description: Unauthorized }
+  /projects:
+    get:
+      summary: List authorized projects with search/filters
+      responses:
+        '200': { description: Project list }
+    post:
+      summary: Create project (optional template & stageTasks)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProjectInput' }
+      responses:
+        '201': { description: Created }
+        '403': { description: Forbidden for TEAM_MEMBER }
+  /projects/templates:
+    get:
+      summary: List creative production stages and templates
+      responses:
+        '200': { description: Stage definitions and templates }
+  /projects/{projectId}:
+    parameters:
+      - name: projectId
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      summary: Get project details, stage progress, and recent activity
+      responses:
+        '200': { description: Project details }
+        '403': { description: Forbidden }
+    put:
+      summary: Update project details
+      responses:
+        '200': { description: Updated }
+    delete:
+      summary: Delete project (owner/admin only, cascades)
+      responses:
+        '200': { description: Deleted }
+  /projects/{projectId}/status:
+    patch:
+      summary: Update project status
+      parameters:
+        - { name: projectId, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Status updated }
+  /projects/{projectId}/activity:
+    get:
+      summary: List paginated/filtered project activity history
+      parameters:
+        - { name: projectId, in: path, required: true, schema: { type: string } }
+        - { name: entityType, in: query, schema: { type: string, enum: [PROJECT, TASK, COMMENT, MEMBER] } }
+        - { name: page, in: query, schema: { type: integer } }
+        - { name: limit, in: query, schema: { type: integer } }
+      responses:
+        '200': { description: Activity list }
+  /projects/{projectId}/members:
+    post:
+      summary: Add member to project
+      parameters:
+        - { name: projectId, in: path, required: true, schema: { type: string } }
+      responses:
+        '201': { description: Member added }
+        '409': { description: Duplicate member }
+  /projects/{projectId}/members/{userId}:
+    parameters:
+      - { name: projectId, in: path, required: true, schema: { type: string } }
+      - { name: userId, in: path, required: true, schema: { type: string } }
+    patch:
+      summary: Update member project-level role
+      responses:
+        '200': { description: Updated }
+    delete:
+      summary: Remove member and unassign from project tasks
+      responses:
+        '200': { description: Removed }
+  /team:
+    get:
+      summary: List visible team members with workload stats
+      responses:
+        '200': { description: Team list }
+  /team/{userId}:
+    get:
+      summary: Get member profile and workload breakdown
+      parameters:
+        - { name: userId, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Member profile }
+  /tasks:
+    get:
+      summary: Search, filter, sort, and paginate authorized tasks
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { name: project, in: query, schema: { type: string } }
+        - { name: assignee, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { type: string, enum: [TODO, IN_PROGRESS, IN_REVIEW, DONE] } }
+        - { name: priority, in: query, schema: { type: string, enum: [LOW, MEDIUM, HIGH, URGENT] } }
+        - { name: stage, in: query, schema: { type: string, enum: [PRE_PRODUCTION, PRODUCTION, POST_PRODUCTION, DISTRIBUTION] } }
+        - { name: dueDate, in: query, schema: { type: string, format: date } }
+        - { name: overdue, in: query, schema: { type: boolean } }
+        - { name: pending, in: query, schema: { type: boolean } }
+        - { name: sort, in: query, schema: { type: string, enum: [newest, oldest, deadline, priority, priority_asc] } }
+        - { name: page, in: query, schema: { type: integer } }
+        - { name: limit, in: query, schema: { type: integer } }
+      responses:
+        '200': { description: Task list }
+    post:
+      summary: Create task
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TaskInput' }
+      responses:
+        '201': { description: Created }
+  /tasks/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      summary: Get task details
+      responses:
+        '200': { description: Task details }
+    put:
+      summary: Update task (role-restricted field enforcement)
+      responses:
+        '200': { description: Updated }
+    delete:
+      summary: Delete task (manager/owner/admin only)
+      responses:
+        '200': { description: Deleted }
+  /tasks/{id}/status:
+    patch:
+      summary: Update task status (Kanban persistence + activity tracking)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Status updated }
+  /tasks/{taskId}/comments:
+    parameters:
+      - { name: taskId, in: path, required: true, schema: { type: string } }
+    get:
+      summary: List task comments
+      responses:
+        '200': { description: Comments list }
+    post:
+      summary: Add comment to task
+      responses:
+        '201': { description: Created }
+  /comments/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    put:
+      summary: Edit own comment
+      responses:
+        '200': { description: Updated }
+        '403': { description: Not author }
+    delete:
+      summary: Delete own comment (or admin)
+      responses:
+        '200': { description: Deleted }
+  /dashboard/stats:
+    get:
+      summary: Aggregated KPI metrics, distributions, project progress, and team productivity
+      responses:
+        '200': { description: Dashboard stats }
+  /dashboard/activities:
+    get:
+      summary: Paginated authorized activity feed
+      responses:
+        '200': { description: Activity list }
+  /dashboard/tasks:
+    get:
+      summary: Dashboard assigned/global task search
+      responses:
+        '200': { description: Task list }
+  /dashboard/deadlines:
+    get:
+      summary: Upcoming and overdue deadlines
+      responses:
+        '200': { description: Deadlines list }
+  /notifications:
+    get:
+      summary: List current user notifications (syncs deadline reminders)
+      responses:
+        '200': { description: Notifications list }
+  /notifications/read-all:
+    patch:
+      summary: Mark all user notifications as read
+      responses:
+        '200': { description: All marked read }
+  /notifications/{id}/read:
+    patch:
+      summary: Mark single notification read
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Marked read }
+  /notifications/{id}:
+    delete:
+      summary: Delete notification
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Deleted }
