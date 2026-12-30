@@ -22,9 +22,29 @@ function makeLocalTasks(tasks = []) {
   }));
 }
 
+function getPlannerErrorMessage(error) {
+  const status = error.response?.status;
+  if (status === 429) {
+    const retryAfter = error.response?.headers?.['retry-after']
+      ?? error.response?.headers?.['Retry-After']
+      ?? error.response?.headers?.get?.('Retry-After');
+    const retryAfterSeconds = Number(retryAfter);
+    const message = getApiErrorMessage(error, 'Too many AI planner requests.');
+    return Number.isFinite(retryAfterSeconds) && retryAfterSeconds > 0
+      ? `${message} Retry in ${retryAfterSeconds} seconds.`
+      : message;
+  }
+  if (status === 502) return 'The AI planner is temporarily unavailable. Please try again later.';
+  if (status === 401) return 'Your session has expired. Sign in again to continue.';
+  if (status === 403) return 'You do not have permission to generate a plan for this project.';
+  return getApiErrorMessage(error, 'Unable to generate a project plan.');
+}
+
 export function AiPlannerPanel({ projectId }) {
   const [goal, setGoal] = useState('');
   const [plan, setPlan] = useState(null);
+  const [warnings, setWarnings] = useState([]);
+  const [source, setSource] = useState('mock');
   const [tasks, setTasks] = useState([]);
   const [generating, setGenerating] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -59,12 +79,15 @@ export function AiPlannerPanel({ projectId }) {
     setCreationFailures([]);
     try {
       const generated = await requestPlan(projectId, trimmedGoal);
-      setPlan(generated);
-      setTasks(makeLocalTasks(generated.tasks));
+      setPlan(generated.plan);
+      setWarnings(Array.isArray(generated.warnings) ? generated.warnings : []);
+      setSource(generated.source === 'live' ? 'live' : 'mock');
+      setTasks(makeLocalTasks(generated.plan?.tasks || []));
     } catch (err) {
       setPlan(null);
+      setWarnings([]);
       setTasks([]);
-      setError(getApiErrorMessage(err, 'Unable to generate a project plan.'));
+      setError(getPlannerErrorMessage(err));
     } finally {
       setGenerating(false);
     }
@@ -185,6 +208,22 @@ export function AiPlannerPanel({ projectId }) {
         </div>
       ) : plan ? (
         <div className="mt-6">
+          <div className="mb-4 flex">
+            <span className={source === 'live'
+              ? 'inline-flex rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-800'
+              : 'inline-flex rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700'}
+            >
+              {source === 'live' ? 'AI-generated' : 'Sample plan (mock)'}
+            </span>
+          </div>
+          {warnings.length > 0 && (
+            <div role="status" className="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+              <p className="font-medium">Plan warnings</p>
+              <ul className="mt-1 list-disc pl-5">
+                {warnings.map((warning, index) => <li key={`${warning}-${index}`}>{warning}</li>)}
+              </ul>
+            </div>
+          )}
           {tasks.length === 0 ? (
             <p className="rounded-lg border border-dashed border-slate-300 py-8 text-center text-sm text-slate-500">No draft tasks remain.</p>
           ) : (

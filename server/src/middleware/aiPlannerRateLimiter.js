@@ -19,6 +19,7 @@ export function createAiPlannerRateLimiter({ limit = REQUEST_LIMIT, windowMs = W
         1,
         Math.ceil((recentRequests[0] + windowMs - currentTime) / 1000)
       );
+      res.set('Access-Control-Expose-Headers', 'Retry-After');
       res.set('Retry-After', String(retryAfterSeconds));
       return res.status(429).json({
         success: false,
