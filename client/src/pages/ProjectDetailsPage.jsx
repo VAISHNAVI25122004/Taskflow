@@ -21,7 +21,6 @@ import {
   updateProjectStatus,
 } from '../api/projects.js';
 import { fetchTeamMembers } from '../api/team.js';
-import { cancelInvitation, createProjectInvitation, fetchProjectInvitations } from '../api/invitations.js';
 import { getApiErrorMessage } from '../api/axios.js';
 import {
   CATEGORY_GRADIENTS,
@@ -36,7 +35,6 @@ import { ROLE_BADGE_CLASSES, ROLE_LABELS, ROLES } from '../constants/roles.js';
 import { ProjectActivityTimeline } from '../components/ProjectActivityTimeline.jsx';
 import { Spinner } from '../components/Spinner.jsx';
 import { useToast } from '../components/ui/ToastProvider.jsx';
-import { useSocket } from '../context/SocketContext.jsx';
 import { ConfirmModal } from '../components/ui/ConfirmModal.jsx';
 import { AiPlannerPanel } from '../components/ai/AiPlannerPanel.jsx';
 
@@ -53,12 +51,10 @@ export function ProjectDetailsPage() {
   const { projectId } = useParams();
   const navigate = useNavigate();
   const toast = useToast();
-  const { socket, joinProject, leaveProject } = useSocket();
 
   const [project, setProject] = useState(null);
   const [activityRefreshKey, setActivityRefreshKey] = useState(0);
   const [directory, setDirectory] = useState([]);
-  const [invitations, setInvitations] = useState([]);
   const [inviteSearch, setInviteSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -71,7 +67,6 @@ export function ProjectDetailsPage() {
   const [selectedRole, setSelectedRole] = useState(ROLES.TEAM_MEMBER);
   const [addingMember, setAddingMember] = useState(false);
   const [busyMemberId, setBusyMemberId] = useState('');
-  const [busyInvitationId, setBusyInvitationId] = useState('');
   const [pendingDestructiveAction, setPendingDestructiveAction] = useState(null);
 
   const loadProject = useCallback(async () => {
@@ -83,12 +78,10 @@ export function ProjectDetailsPage() {
       setImgError(false);
 
       if (data.project?.permissions?.canManageMembers) {
-        const [teamResult, invitationResult] = await Promise.allSettled([
+        const [teamResult] = await Promise.allSettled([
           fetchTeamMembers(),
-          fetchProjectInvitations(projectId),
         ]);
         setDirectory(teamResult.status === 'fulfilled' ? teamResult.value.members || [] : []);
-        setInvitations(invitationResult.status === 'fulfilled' ? invitationResult.value : []);
       }
     } catch (err) {
       setError(getApiErrorMessage(err, 'Unable to load project details.'));
@@ -101,39 +94,16 @@ export function ProjectDetailsPage() {
     loadProject();
   }, [loadProject]);
 
-  useEffect(() => {
-    if (!socket || !project?.id) return undefined;
-    joinProject(project.id);
-    const onActivityChange = (event) => {
-      if (event.projectId === project.id) setActivityRefreshKey((key) => key + 1);
-    };
-    const onMembershipChange = (event) => {
-      if (event.projectId === project.id) loadProject();
-    };
-    socket.on('project:activityChanged', onActivityChange);
-    socket.on('project:membershipUpdated', onMembershipChange);
-    return () => {
-      socket.off('project:activityChanged', onActivityChange);
-      socket.off('project:membershipUpdated', onMembershipChange);
-      leaveProject(project.id);
-    };
-  }, [socket, project?.id, joinProject, leaveProject, loadProject]);
-
   const availableUsers = useMemo(() => {
     if (!project) return [];
     const existingIds = new Set(project.members.map((m) => m.user.id));
     if (project.owner?.id) existingIds.add(project.owner.id);
-    for (const invitation of invitations) {
-      if (invitation.status === 'PENDING' && invitation.invitedUser?.id) {
-        existingIds.add(invitation.invitedUser.id);
-      }
-    }
     const query = inviteSearch.trim().toLowerCase();
     return directory.filter((member) => {
       const matchesSearch = !query || `${member.name} ${member.email}`.toLowerCase().includes(query);
       return matchesSearch && !existingIds.has(member.id);
     });
-  }, [directory, project, inviteSearch, invitations]);
+  }, [directory, project, inviteSearch]);
 
   const handleStatusChange = async (event) => {
     const nextStatus = event.target.value;
@@ -164,43 +134,6 @@ export function ProjectDetailsPage() {
   };
 
   const requestProjectDelete = () => setPendingDestructiveAction({ type: 'project' });
-
-  const handleAddMember = async (event) => {
-    event.preventDefault();
-    if (!selectedUserId) return;
-
-    setAddingMember(true);
-    setActionError('');
-    try {
-      const invitation = await createProjectInvitation(projectId, {
-        userId: selectedUserId,
-        role: selectedRole,
-      });
-      setInvitations((current) => [invitation, ...current]);
-      setSelectedUserId('');
-      setInviteSearch('');
-      setSelectedRole(ROLES.TEAM_MEMBER);
-      toast.success('Project invitation sent.');
-    } catch (err) {
-      setActionError(getApiErrorMessage(err, 'Unable to send project invitation.'));
-    } finally {
-      setAddingMember(false);
-    }
-  };
-
-  const handleCancelInvitation = async (invitation) => {
-    setBusyInvitationId(invitation.id);
-    setActionError('');
-    try {
-      const updated = await cancelInvitation(projectId, invitation.id);
-      setInvitations((current) => current.map((item) => item.id === updated.id ? updated : item));
-      toast.success('Pending invitation cancelled.');
-    } catch (err) {
-      setActionError(getApiErrorMessage(err, 'Unable to cancel invitation.'));
-    } finally {
-      setBusyInvitationId('');
-    }
-  };
 
   const handleMemberRoleChange = async (userId, role) => {
     setBusyMemberId(userId);
@@ -553,122 +486,6 @@ export function ProjectDetailsPage() {
               Project Members ({project.memberCount})
             </h2>
           </div>
-
-          {permissions?.canManageMembers && (
-            <form
-              onSubmit={handleAddMember}
-              className="mt-4 flex flex-col gap-3 rounded-xl bg-slate-50 p-4 sm:flex-row sm:items-end"
-            >
-              <div className="flex-1">
-                <label htmlFor="invite-user-search" className="mb-1 block text-xs font-medium text-slate-600">
-                  Search registered users
-                </label>
-                <div className="relative mb-2">
-                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                  <input
-                    id="invite-user-search"
-                    type="search"
-                    value={inviteSearch}
-                    onChange={(event) => setInviteSearch(event.target.value)}
-                    placeholder="Name or email"
-                    disabled={addingMember}
-                    className="block w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200"
-                  />
-                </div>
-                <select
-                  id="invite-user-selection"
-                  value={selectedUserId}
-                  onChange={(e) => setSelectedUserId(e.target.value)}
-                  disabled={addingMember}
-                  className="block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200"
-                >
-                  <option value="">
-                    {availableUsers.length ? 'Select a user...' : 'No matching active users'}
-                  </option>
-                  {availableUsers.map((user) => (
-                    <option key={user.id} value={user.id}>
-                      {user.name} ({user.email})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="sm:w-44">
-                <label
-                  htmlFor="add-member-role"
-                  className="mb-1 block text-xs font-medium text-slate-600"
-                >
-                  Project role
-                </label>
-                <select
-                  id="add-member-role"
-                  value={selectedRole}
-                  onChange={(e) => setSelectedRole(e.target.value)}
-                  disabled={addingMember}
-                  className="block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200"
-                >
-                  {PROJECT_MEMBER_ROLE_OPTIONS.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <button
-                type="submit"
-                disabled={addingMember || !selectedUserId}
-                className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                {addingMember ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <UserPlus className="h-4 w-4" />
-                )}
-                Send invitation
-              </button>
-            </form>
-          )}
-
-          {permissions?.canManageMembers && (
-            <section className="mt-5 border-t border-slate-100 pt-4">
-              <h3 className="text-sm font-semibold text-slate-900">Invitation history ({invitations.length})</h3>
-              {invitations.length === 0 ? (
-                <p className="mt-2 text-sm text-slate-500">No project invitations yet.</p>
-              ) : (
-                <ul className="mt-2 divide-y divide-slate-100 rounded-lg border border-slate-200">
-                  {invitations.map((invitation) => (
-                    <li key={invitation.id} className="flex flex-wrap items-center justify-between gap-3 px-3 py-2.5">
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-medium text-slate-800">
-                          {invitation.invitedUser?.name || invitation.invitedUser?.email || 'User'}
-                          <span className="ml-2 text-xs font-normal text-slate-500">{ROLE_LABELS[invitation.role] || invitation.role}</span>
-                        </p>
-                        <p className="text-xs text-slate-500">
-                          {invitation.status === 'PENDING' ? `Expires ${formatShortDate(invitation.expiresAt)}` : `Updated ${formatShortDate(invitation.updatedAt)}`}
-                        </p>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <span className={`rounded-full px-2.5 py-1 text-[10px] font-semibold ring-1 ring-inset ${invitation.status === 'PENDING' ? 'bg-amber-50 text-amber-700 ring-amber-200' : invitation.status === 'ACCEPTED' ? 'bg-emerald-50 text-emerald-700 ring-emerald-200' : 'bg-slate-100 text-slate-600 ring-slate-200'}`}>
-                          {invitation.status}
-                        </span>
-                        {invitation.status === 'PENDING' && (
-                          <button
-                            type="button"
-                            onClick={() => handleCancelInvitation(invitation)}
-                            disabled={busyInvitationId === invitation.id}
-                            className="rounded-md px-2 py-1 text-xs font-medium text-rose-700 hover:bg-rose-50 disabled:opacity-50"
-                          >
-                            {busyInvitationId === invitation.id ? 'Cancelling...' : 'Cancel'}
-                          </button>
-                        )}
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
-          )}
 
           <ul className="mt-4 divide-y divide-slate-100">
             {project.members.map((member) => {
