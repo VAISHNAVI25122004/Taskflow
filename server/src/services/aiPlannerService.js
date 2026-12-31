@@ -40,7 +40,30 @@ function getMemberIds(project, members = []) {
   return [...ids];
 }
 
-function createMockPlan(goal, assigneeIds) {
+const DAY_MS = 24 * 60 * 60 * 1000;
+const FALLBACK_WINDOW_DAYS = 28;
+const MOCK_STAGE_RATIOS = Object.freeze({
+  [PRODUCTION_STAGES.PRE_PRODUCTION]: 0.25,
+  [PRODUCTION_STAGES.PRODUCTION]: 0.55,
+  [PRODUCTION_STAGES.POST_PRODUCTION]: 0.85,
+  [PRODUCTION_STAGES.DISTRIBUTION]: 1.0,
+});
+
+function mockDueDate(stage, startDate, deadline, now = Date.now()) {
+  const rawStart = startDate ? new Date(startDate).getTime() : NaN;
+  const fallbackNow = now instanceof Date ? now.getTime() : Number(now);
+  const startMs = Number.isFinite(rawStart) ? rawStart : (Number.isFinite(fallbackNow) ? fallbackNow : Date.now());
+  const rawEnd = deadline ? new Date(deadline).getTime() : NaN;
+  const endMs = Number.isFinite(rawEnd) && rawEnd > startMs
+    ? rawEnd
+    : startMs + FALLBACK_WINDOW_DAYS * DAY_MS;
+  const ratio = MOCK_STAGE_RATIOS[stage] ?? 1.0;
+  const due = new Date(Math.round(startMs + (endMs - startMs) * ratio));
+  due.setUTCHours(0, 0, 0, 0);
+  return due.toISOString().slice(0, 10);
+}
+
+function createMockPlan(goal, assigneeIds, project = null, now = Date.now()) {
   const label = goalLabel(goal);
   const stages = [
     PRODUCTION_STAGES.PRE_PRODUCTION,
@@ -74,7 +97,7 @@ function createMockPlan(goal, assigneeIds) {
         stage,
         priority: priorities[index % priorities.length],
         status: TASK_STATUSES.TODO,
-        dueDate: null,
+        dueDate: mockDueDate(stage, project?.startDate, project?.deadline, now),
         assigneeIds: assigneeId ? [assigneeId] : [],
       };
     }),
@@ -84,7 +107,7 @@ function createMockPlan(goal, assigneeIds) {
 export async function generatePlan({ goal, project, members = [] }) {
   if (env.aiPlannerMode !== 'live') {
     const assigneeIds = getMemberIds(project, members);
-    return createMockPlan(goal, assigneeIds);
+    return createMockPlan(goal, assigneeIds, project);
   }
 
   // live branch

@@ -12,12 +12,12 @@ const STAGES = ['PRE_PRODUCTION', 'PRODUCTION', 'POST_PRODUCTION', 'DISTRIBUTION
 
 function makeProject() {
   return {
-    owner: { id: OWNER_ID, name: 'Owner One' },
+    owner: { _id: OWNER_ID, name: 'Owner One' },
     startDate: '2026-01-01T00:00:00.000Z',
     deadline: '2026-12-31T23:59:59.999Z',
     members: [
-      { user: { id: PM_ID, name: 'PM One' }, role: 'PROJECT_MANAGER' },
-      { user: { id: MEMBER_ID, name: 'Member One' }, role: 'TEAM_MEMBER' },
+      { user: { _id: PM_ID, name: 'PM One' }, role: 'PROJECT_MANAGER' },
+      { user: { _id: MEMBER_ID, name: 'Member One' }, role: 'TEAM_MEMBER' },
     ],
   };
 }
@@ -146,6 +146,56 @@ describe('AI planner mock service', () => {
       field: `tasks.0.assigneeIds.${outsiderIndex}`,
       message: 'Assignee is not a member of this project.',
     }));
+  });
+
+  it('assigns non-null due dates within the project window and non-decreasing across stages', async () => {
+    const startIso = '2026-01-01';
+    const endIso = '2026-12-31';
+    const project = {
+      owner: { _id: OWNER_ID, name: 'Owner One' },
+      startDate: startIso,
+      deadline: endIso,
+      members: [
+        { user: { _id: PM_ID, name: 'PM One' }, role: 'PROJECT_MANAGER' },
+        { user: { _id: MEMBER_ID, name: 'Member One' }, role: 'TEAM_MEMBER' },
+      ],
+    };
+
+    const plan = await generatePlan({
+      goal: 'Launch a three-stage campaign',
+      project,
+      members: project.members,
+    });
+
+    expect(plan.tasks.every((task) => typeof task.dueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(task.dueDate))).toBe(true);
+    expect(validatePlan(plan, [OWNER_ID, PM_ID, MEMBER_ID]).valid).toBe(true);
+
+    const stageDates = STAGES.map((stage) => plan.tasks.find((task) => task.stage === stage).dueDate);
+    for (const date of stageDates) {
+      expect(date >= startIso && date <= endIso).toBe(true);
+    }
+    for (let i = 1; i < stageDates.length; i += 1) {
+      expect(stageDates[i] >= stageDates[i - 1]).toBe(true);
+    }
+    expect(stageDates[stageDates.length - 1]).toBe(endIso);
+  });
+
+  it('uses a 28-day fallback window from startDate when deadline is missing', async () => {
+    const project = {
+      owner: OWNER_ID,
+      startDate: '2026-03-01T00:00:00.000Z',
+      members: [{ user: MEMBER_ID }],
+    };
+
+    const plan = await generatePlan({
+      goal: 'Launch a three-stage campaign',
+      project,
+      members: project.members,
+    });
+
+    expect(plan.tasks.every((task) => task.dueDate !== null && /^\d{4}-\d{2}-\d{2}$/.test(task.dueDate))).toBe(true);
+    const distributionTask = plan.tasks.find((task) => task.stage === 'DISTRIBUTION');
+    expect(distributionTask.dueDate).toBe('2026-03-29');
   });
 });
 
