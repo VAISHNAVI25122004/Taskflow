@@ -11,6 +11,7 @@ export async function seedAdminUser({
   password,
   name = 'System Admin',
   resetPassword = false,
+  adminOnly = false,
   userModel = User,
 }) {
   if (!email || !password) {
@@ -25,6 +26,34 @@ export async function seedAdminUser({
   });
 
   const existing = await userModel.findOne({ email: validated.email });
+
+  if (adminOnly) {
+    if (!existing) {
+      throw new Error(
+        `Account ${validated.email} does not exist. Refusing to create a user in --admin-only mode.`
+      );
+    }
+    if (existing.globalRole !== ROLES.ADMIN) {
+      throw new Error(
+        `Account ${validated.email} has role ${existing.globalRole}, not ADMIN. Refusing to proceed in --admin-only mode.`
+      );
+    }
+    if (!resetPassword) {
+      return {
+        action: existing.isActive ? 'already_admin' : 'inactive_admin_unchanged',
+        email: validated.email,
+      };
+    }
+
+    // Update only the password; keep globalRole and isActive completely unchanged.
+    existing.password = validated.password;
+    await existing.save();
+
+    return {
+      action: existing.isActive ? 'password_reset' : 'inactive_admin_password_reset',
+      email: validated.email,
+    };
+  }
 
   if (!existing) {
     await userModel.create({
@@ -65,6 +94,7 @@ export async function seedAdminUser({
 
 export async function runSeedAdmin({
   environment = process.env,
+  adminOnly = false,
   connect = connectDB,
   disconnect = disconnectDB,
   userModel = User,
@@ -90,6 +120,7 @@ export async function runSeedAdmin({
       password,
       name,
       resetPassword,
+      adminOnly,
       userModel,
     });
   } finally {
@@ -99,14 +130,17 @@ export async function runSeedAdmin({
   }
 }
 
-async function main() {
+async function main(argv = process.argv.slice(2)) {
   try {
-    const result = await runSeedAdmin();
+    const adminOnly = argv.includes('--admin-only');
+    const result = await runSeedAdmin({ adminOnly });
     const actionLabels = {
       created: 'created as active ADMIN',
       promoted: 'promoted to active ADMIN',
       already_admin: 'already active ADMIN; no changes made',
+      inactive_admin_unchanged: 'existing inactive ADMIN; no changes made',
       password_reset: 'already active ADMIN; password reset',
+      inactive_admin_password_reset: 'existing inactive ADMIN; password reset (isActive unchanged)',
       promoted_password_reset: 'promoted to active ADMIN; password reset',
     };
     console.log(`[seed:admin] ${result.email} ${actionLabels[result.action] || result.action}`);

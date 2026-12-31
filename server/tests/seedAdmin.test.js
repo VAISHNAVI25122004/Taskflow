@@ -11,7 +11,7 @@ import { seedAdminUser, runSeedAdmin } from '../scripts/seedAdmin.js';
 let mongo;
 
 beforeAll(async () => {
-  const testUri = process.env.MONGODB_URI_TEST;
+  const testUri = process.env.MONGODB_URI_TEST || process.env.MONGODB_TEST_URI;
   if (testUri) {
     const databaseName = new URL(testUri).pathname.slice(1).split('/')[0];
     if (!databaseName.toLowerCase().includes('test')) {
@@ -98,6 +98,59 @@ describe('admin seed', () => {
       disconnect: vi.fn(),
     })).rejects.toThrow('ADMIN_SEED_EMAIL and ADMIN_SEED_PASSWORD are required');
     expect(connect).not.toHaveBeenCalled();
+  });
+
+  it('refuses non-existent and non-ADMIN accounts in adminOnly mode', async () => {
+    await expect(seedAdminUser({
+      email: 'missing-admin@example.test',
+      password: 'NewAdminPass123',
+      resetPassword: true,
+      adminOnly: true,
+    })).rejects.toThrow('does not exist');
+    expect(await User.countDocuments({ email: 'missing-admin@example.test' })).toBe(0);
+
+    const member = await User.create({
+      name: 'Regular Member',
+      email: 'member-only@example.test',
+      password: 'MemberPass123',
+      globalRole: ROLES.TEAM_MEMBER,
+      isActive: true,
+    });
+
+    await expect(seedAdminUser({
+      email: member.email,
+      password: 'NewAdminPass123',
+      resetPassword: true,
+      adminOnly: true,
+    })).rejects.toThrow('not ADMIN');
+
+    const unchanged = await User.findById(member._id).select('+password');
+    expect(unchanged.globalRole).toBe(ROLES.TEAM_MEMBER);
+    expect(await unchanged.comparePassword('MemberPass123')).toBe(true);
+  });
+
+  it('resets only the password for an existing ADMIN in adminOnly mode without changing isActive', async () => {
+    const inactiveAdmin = await User.create({
+      name: 'Inactive Admin',
+      email: 'inactive-admin@example.test',
+      password: 'OldAdminPass123',
+      globalRole: ROLES.ADMIN,
+      isActive: false,
+    });
+
+    const result = await seedAdminUser({
+      email: inactiveAdmin.email,
+      password: 'NewAdminPass456',
+      resetPassword: true,
+      adminOnly: true,
+    });
+
+    expect(result.action).toBe('inactive_admin_password_reset');
+    const updated = await User.findById(inactiveAdmin._id).select('+password');
+    expect(updated.globalRole).toBe(ROLES.ADMIN);
+    expect(updated.isActive).toBe(false);
+    expect(await updated.comparePassword('OldAdminPass123')).toBe(false);
+    expect(await updated.comparePassword('NewAdminPass456')).toBe(true);
   });
 
   it('public registration still rejects an attempted ADMIN role', async () => {

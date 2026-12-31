@@ -379,25 +379,6 @@ paths:
         '400': { description: Invalid goal }
         '422': { description: Generated plan validation failed }
         '403': { description: Project manager permission required }
-  /projects/{projectId}/ai/plan:
-    post:
-      summary: Generate a mock editable project plan without creating tasks
-      parameters:
-        - { name: projectId, in: path, required: true, schema: { type: string } }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [goal]
-              properties:
-                goal: { type: string, minLength: 3, maxLength: 300 }
-      responses:
-        '200': { description: Validated AI draft plan; no tasks are created }
-        '400': { description: Invalid goal }
-        '422': { description: Generated plan validation failed }
-        '403': { description: Project manager permission required }
   /team:
     get:
       summary: List visible team members with workload stats

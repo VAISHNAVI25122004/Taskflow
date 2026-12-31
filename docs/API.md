@@ -103,7 +103,7 @@ All endpoints require an authenticated `ADMIN`; backend role enforcement is appl
 - **Restrictions:** The last active admin cannot be deactivated; an administrator cannot deactivate their own account.
 - **Errors:** `400` invalid status, `403` self-deactivation, `404` user not found, `409` last active administrator.
 
-Initial administrator setup is environment-based: set `ADMIN_BOOTSTRAP_EMAIL` and `ADMIN_BOOTSTRAP_PASSWORD`, then run `npm --prefix server run bootstrap:admin`. The bootstrap script refuses to create/promote an account when an active admin already exists.
+Initial administrator setup is environment-based: use `npm --prefix server run seed:admin` with `ADMIN_SEED_EMAIL` and `ADMIN_SEED_PASSWORD` (idempotent; resets password only when `ADMIN_SEED_RESET_PASSWORD=true`), or run `node server/src/scripts/bootstrapAdmin.js` with `ADMIN_BOOTSTRAP_EMAIL` and `ADMIN_BOOTSTRAP_PASSWORD` (refuses to create/promote when an active admin already exists).
 
 ---
 
